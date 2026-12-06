@@ -1,1 +1,256 @@
+generator client {
+  provider = "prisma-client-js"
+}
 
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  ARCHIVE_MANAGER
+  STAFF
+}
+
+enum Confidentiality {
+  PUBLIC
+  INTERNAL
+  CONFIDENTIAL
+}
+
+enum ArchiveStatus {
+  ACTIVE
+  INACTIVE
+  STATIC
+}
+
+enum CorrespondenceType {
+  INCOMING
+  OUTGOING
+}
+
+enum ActivityAction {
+  LOGIN
+  LOGOUT
+  CREATE
+  UPDATE
+  SOFT_DELETE
+  RESTORE
+  PERMANENT_DELETE
+  DOWNLOAD
+  UPLOAD
+  LOGIN_FAILED
+  PASSWORD_RESET
+  USER_STATUS_CHANGE
+  SETTINGS_UPDATE
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         UserRole @default(STAFF)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  uploadedArchives Archive[]       @relation("ArchiveUploader")
+  createdVersions  ArchiveVersion[] @relation("VersionCreator")
+  activities       ActivityLog[]    @relation("ActivityActor")
+  resetTokens      PasswordResetToken[]
+  correspondence   Correspondence[] @relation("CorrespondenceCreator")
+  updatedSettings  AppSetting[]     @relation("SettingUpdater")
+
+  @@index([role, isActive])
+  @@map("users")
+}
+
+model Category {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  parentId    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  parent   Category?  @relation("CategoryHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children Category[] @relation("CategoryHierarchy")
+  archives Archive[]
+
+  @@index([parentId])
+  @@index([isActive, name])
+  @@map("categories")
+}
+
+model Archive {
+  id               String          @id @default(cuid())
+  archiveNumber    String          @unique
+  title            String
+  categoryId       String
+  documentDate     DateTime
+  sender           String?
+  recipient        String?
+  description      String?
+  confidentiality  Confidentiality @default(INTERNAL)
+  physicalLocation String?
+  status           ArchiveStatus   @default(ACTIVE)
+  uploadedById     String
+  deletedAt        DateTime?
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  category      Category          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  uploadedBy    User              @relation("ArchiveUploader", fields: [uploadedById], references: [id], onDelete: Restrict)
+  attachments   ArchiveAttachment[]
+  tags          ArchiveTag[]
+  correspondence Correspondence[]
+
+  @@index([categoryId, documentDate])
+  @@index([status, deletedAt])
+  @@index([confidentiality])
+  @@index([uploadedById, createdAt])
+  @@index([documentDate])
+  @@map("archives")
+}
+
+model Tag {
+  id        String        @id @default(cuid())
+  name      String        @unique
+  createdAt DateTime      @default(now())
+  archives  ArchiveTag[]
+
+  @@map("tags")
+}
+
+model ArchiveTag {
+  archiveId String
+  tagId     String
+
+  archive Archive @relation(fields: [archiveId], references: [id], onDelete: Cascade)
+  tag     Tag     @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([archiveId, tagId])
+  @@index([tagId])
+  @@map("archive_tags")
+}
+
+model ArchiveAttachment {
+  id                String   @id @default(cuid())
+  archiveId         String
+  originalName      String
+  storageKey        String
+  mimeType          String
+  sizeBytes         BigInt
+  checksum          String?
+  currentVersion    Int      @default(1)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  archive  Archive          @relation(fields: [archiveId], references: [id], onDelete: Cascade)
+  versions ArchiveVersion[]
+
+  @@index([archiveId, createdAt])
+  @@map("archive_attachments")
+}
+
+model ArchiveVersion {
+  id             String   @id @default(cuid())
+  attachmentId   String
+  versionNumber  Int
+  originalName   String
+  storageKey     String
+  mimeType       String
+  sizeBytes      BigInt
+  checksum       String?
+  createdById    String
+  createdAt      DateTime @default(now())
+
+  attachment ArchiveAttachment @relation(fields: [attachmentId], references: [id], onDelete: Cascade)
+  createdBy  User              @relation("VersionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([attachmentId, versionNumber])
+  @@index([createdById, createdAt])
+  @@map("archive_versions")
+}
+
+model ActivityLog {
+  id         String         @id @default(cuid())
+  actorId    String?
+  action     ActivityAction
+  entityType String
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  userAgent  String?
+  createdAt  DateTime       @default(now())
+
+  actor User? @relation("ActivityActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([entityType, entityId])
+  @@map("activity_logs")
+}
+
+model AppSetting {
+  id          String   @id @default(cuid())
+  key         String   @unique
+  value       String
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+
+  updatedBy User? @relation("SettingUpdater", fields: [updatedById], references: [id], onDelete: SetNull)
+
+  @@map("app_settings")
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model LoginAttempt {
+  id            String    @id @default(cuid())
+  identifier    String    @unique
+  attempts      Int       @default(0)
+  windowStartedAt DateTime @default(now())
+  blockedUntil  DateTime?
+  updatedAt     DateTime  @updatedAt
+
+  @@map("login_attempts")
+}
+
+model Correspondence {
+  id          String             @id @default(cuid())
+  type        CorrespondenceType
+  agendaNumber String            @unique
+  archiveId   String?
+  subject     String
+  documentDate DateTime
+  sender      String?
+  recipient   String?
+  notes       String?
+  createdById String
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  archive   Archive? @relation(fields: [archiveId], references: [id], onDelete: SetNull)
+  createdBy User     @relation("CorrespondenceCreator", fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([type, documentDate])
+  @@index([archiveId])
+  @@map("correspondence")
+}
